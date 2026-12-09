@@ -242,6 +242,7 @@ class Watcher:
             return 0
         if time.time() - self._phase_checked > self.phase_refresh:
             await self.refresh_phases(tokens)
+            await self.refresh_supplies(tokens)
             tokens = self.db.tracked_tokens()
         rows, graduated, trades = await self.collect(frm, to, tokens)
         if time.time() - self._pruned > 3600:
@@ -273,6 +274,22 @@ class Watcher:
             if rec and rec.exists and rec.graduated:
                 log.info("%s graduated (found by phase check)", t.symbol)
                 self.db.mark_graduated(t.address)
+
+    async def refresh_supplies(self, tokens: list[Token]) -> None:
+        """A token's supply is read again with the phase check, not only when it is tracked: a
+        token that burns has less of it every day, and the market cap is price × what exists now.
+        RHIABLO had burned a fifth of its billion when the bot posted "hit $100K" at $83K
+        (2026-12-09). One eth_call a token every few minutes; a failed or empty answer keeps
+        the supply there was."""
+        for t in tokens:
+            try:
+                supply = abi.decode_uint(await self.rpc.eth_call(t.address, chain.SEL_TOTAL_SUPPLY) or "0x")
+            except Exception as e:
+                log.info("supply of %s unknown: %s", t.address, e)
+                continue
+            if supply and supply != t.total_supply:
+                log.info("%s supply %s -> %s", t.symbol, t.total_supply, supply)
+                self.db.set_supply(t.address, supply)
 
     async def pool_refresher(self, every: float = 60.0) -> None:
         """Runs beside the ticks (a look can take a few seconds of RPC calls, which must

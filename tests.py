@@ -800,6 +800,29 @@ class WatcherTicks(unittest.TestCase):
         run(w.tick())
         self.assertTrue(self.db.get_token(TOKEN).graduated)
 
+    def test_market_cap_follows_the_burned_supply(self):
+        # RHIABLO, 2026-12-09: a fifth of the billion burned, "hit $100K" posted at $83K.
+        class Burned(FakeRpc):
+            async def eth_call(self, to, data, block="latest"):
+                if data.startswith(chain.SEL_TOTAL_SUPPLY):
+                    return "0x" + format(10 ** 27 * 4 // 5, "064x")
+                return await super().eth_call(to, data, block)
+
+        def caps(rpc):
+            self.db.set_last_block(self.first_block - 1)
+            run(Watcher(rpc, self.db, FakeEthUsd()).tick())  # its first tick: the phase check runs
+            rows = [r for r in self.db.pending_outbox() if r.kind == "buy"]
+            self.db.delete_outbox([r.id for r in self.db.pending_outbox()])
+            return [r.payload["mc_usd"] for r in rows]
+
+        full = caps(FakeRpc(self.last_block, self.buys))
+        self.assertEqual(self.db.get_token(TOKEN).total_supply, 10 ** 27)  # an empty answer keeps it
+        burned = caps(Burned(self.last_block, self.buys))
+        self.assertEqual(self.db.get_token(TOKEN).total_supply, 10 ** 27 * 4 // 5)
+        self.assertEqual(len(burned), 3)
+        for was, now in zip(full, burned):
+            self.assertAlmostEqual(now, was * 0.8)
+
     def test_trades_are_kept_for_charts(self):
         self.db.set_last_block(self.first_block - 1)
         run(self.watcher(FakeRpc(self.last_block, self.buys)).tick())

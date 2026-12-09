@@ -309,6 +309,11 @@ class Db:
             "(SELECT DISTINCT token FROM chats WHERE active=1 AND token IS NOT NULL)").fetchall()
         return [_token(r) for r in rows]
 
+    def set_supply(self, address: str, supply: int) -> None:
+        """The token's supply as the chain has it now (see Watcher.refresh_supplies)."""
+        with self.conn:
+            self.conn.execute("UPDATE tokens SET total_supply=? WHERE address=?", (str(supply), address.lower()))
+
     def mark_graduated(self, address: str) -> None:
         with self.conn:
             self.conn.execute("UPDATE tokens SET graduated=1 WHERE address=?", (address.lower(),))
