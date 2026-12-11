@@ -27,6 +27,7 @@ log = logging.getLogger("buybot")
 
 # (command, English, Russian): Telegram shows the Russian menu to Russian-language apps.
 GROUP_COMMANDS = [
+    ("price", "Price, market cap and 24h volume", "Цена, капитализация и объём за 24 ч"),
     ("track", "Post buys of a token: /track 0x…", "Публиковать покупки токена: /track 0x…"),
     ("test", "Preview a buy post", "Пример поста"),
     ("settings", "Current settings", "Текущие настройки"),

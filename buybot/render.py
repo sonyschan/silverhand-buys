@@ -42,6 +42,15 @@ def fmt_usd(x: float) -> str:
     return f"${x:,.2f}"
 
 
+def fmt_price(x: float) -> str:
+    """A token's price in full, three significant digits: $0.000127, $1.24, $0.0412."""
+    if x >= 1:
+        return f"{x:,.2f}"
+    if x <= 0:
+        return "0"
+    return f"{x:.{min(12, 2 - int(math.floor(math.log10(x))))}f}"
+
+
 def short_addr(addr: str) -> str:
     return f"{addr[:6]}…{addr[-4:]}"
 

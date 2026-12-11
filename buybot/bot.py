@@ -36,7 +36,7 @@ from .config import Config
 from .db import Chat, Db
 from .i18n import t
 from .quotes import Rates
-from .sender import CHART_ANIMATED, CHART_OFF, CHART_STILL, make_chart, send_post, wants_chart
+from .sender import CHART_ANIMATED, CHART_OFF, CHART_STILL, make_chart, price_chart, send_post, wants_chart
 from .stats import token_day
 from .tokens import TokenError, load_token, read_curve_constants
 
@@ -87,6 +87,9 @@ def kb(*rows: list[InlineKeyboardButton]) -> InlineKeyboardMarkup:
 
 def plain_len(html: str) -> int:
     return len(re.sub(r"<[^>]+>", "", html).encode("utf-16-le")) // 2
+
+
+PRICE_COOLDOWN = 30  # seconds between two /price cards in one chat
 
 
 async def is_admin(message: Message, bot: Bot) -> bool:
@@ -256,6 +259,35 @@ async def stats_text(app: App, chat: Chat, lang: str) -> str:
     if rate and token.quote_kind != "usd":
         lines.append(t(lang, "stats_usd_note", sym=sym))
     return "\n".join(lines)
+
+
+async def price_answer(app: App, chat: Chat, lang: str):
+    """/price: the price, market cap and the last day's volume, as text and the card (or None)."""
+    token = app.db.get_token(chat.token) if chat.token else None
+    if token is None:
+        return t(lang, "stats_no_token"), None, None, False
+    now = time.time()
+    last = app.db.trades_since(token.address, int(now - 30 * 86400))[-1:]
+    if not last:
+        return t(lang, "price_none", symbol=escape(token.symbol)), None, token, False
+    supply = token.total_supply / 10 ** token.decimals
+    rate = await app.rates.get(token.quote_kind)
+    sym = escape(token.quote_symbol)
+    price = last[0][1]
+    day = token_day(app.db.trades_since(token.address, int(now - 86400)), supply, now)
+    change = ""
+    if day is not None and day.change is not None:
+        change = f" · {'▲' if day.change >= 0 else '▼'} {abs(day.change) * 100:.1f}% 24h"
+    pr = f"${render.fmt_price(price * rate)}" if rate else f"{render.fmt_price(price)} {sym}"
+    mc = render.fmt_usd(price * supply * rate) if rate else f"{render.fmt_compact(price * supply)} {sym}"
+    lines = [t(lang, "price_title", symbol=escape(token.symbol)), "",
+             t(lang, "price_now", price=pr, change=change), t(lang, "price_mc", mc=mc)]
+    if day is not None:
+        vol = day.buy_volume + day.sell_volume
+        lines.append(t(lang, "price_vol", vol=render.fmt_usd(vol * rate) if rate else f"{render.fmt_num(vol)} {sym}",
+                       n=day.buys + day.sells))
+    lines += ["", f"CA <code>{token.address}</code>"]
+    return "\n".join(lines), rate, token, True
 
 
 async def top_text(app: App, chat: Chat, lang: str) -> str:
@@ -584,6 +616,30 @@ def build_router(app: App) -> Router:
         if chat.kind != message.chat.type:
             app.db.update_chat(chat.chat_id, kind=message.chat.type)
         return app.db.get_chat(chat.chat_id)
+
+    # ---- /price: for everyone in a group, once in PRICE_COOLDOWN seconds a chat (later ones are
+    # ignored, so a burst of /price posts one card)
+    price_at: dict[int, float] = {}
+
+    @router.message(Command("price"), F.chat.type.in_(GROUPS))
+    async def price_command(message: Message, bot: Bot):
+        now = time.monotonic()
+        if now - price_at.get(message.chat.id, -1e9) < PRICE_COOLDOWN:
+            return
+        price_at[message.chat.id] = now
+        chat = seen(message)
+        text, rate, token, traded = await price_answer(app, chat, chat.lang)
+        if not traded:
+            await message.reply(text)
+            return
+        p = {"token": token.address}
+        card_ = (await price_chart(app.db, token, rate, mode=chat.chart)
+                 if wants_chart(chat, True) else None)
+        pairs = [b for b in render.buttons(p, app.cfg.trade_url, "") if not b[1].startswith("x:")]
+        try:
+            await send_post(bot, chat, text + render.footer(), pairs, False, card_, emoji.load(app.db))
+        except TelegramAPIError as e:
+            log.warning("/price in %s failed: %s", chat.chat_id, e)
 
     # ---- group commands (admins only; everyone else is ignored so nobody can spam the chat)
     @router.message(Command(*actions), F.chat.type.in_(GROUPS))

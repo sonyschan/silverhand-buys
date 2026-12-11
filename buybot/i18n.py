@@ -299,6 +299,11 @@ TEXTS: dict[str, tuple[str, str]] = {
         "После этого простые команды здесь применяются к нему."),
 
     # ---- stats
+    "price_title": ("💲 <b>${symbol}</b>", "💲 <b>${symbol}</b>"),
+    "price_now": ("Price <b>{price}</b>{change}", "Цена <b>{price}</b>{change}"),
+    "price_mc": ("📊 MC <b>{mc}</b>", "📊 Капитализация <b>{mc}</b>"),
+    "price_vol": ("🔁 24h volume <b>{vol}</b> · {n} trades", "🔁 Объём за 24 ч <b>{vol}</b> · сделок: {n}"),
+    "price_none": ("No trades of ${symbol} seen yet.", "Сделок с ${symbol} пока не видно."),
     "stats_title": ("📊 <b>{title}</b> · <b>{symbol}</b>", "📊 <b>{title}</b> · <b>{symbol}</b>"),
     "stats_window": ("<b>Last {h} h on the chain</b>", "<b>За последние {h} ч в сети</b>"),
     "stats_buys": ("🟢 {n} {word} · <b>{usd}</b> ({q})", "🟢 {n} {word} · <b>{usd}</b> ({q})"),

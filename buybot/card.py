@@ -175,6 +175,23 @@ def compact(x: float) -> str:
     return f"{x:.{min(8, 2 - int(math.floor(math.log10(ax))))}f}"
 
 
+def price_short(x: float, tick: bool = False) -> str:
+    """A price on a chart's axis: three digits, and four or more zeros after the point as
+    0.0₃127 (like the PRICE tile), so it fits the axis column. `tick` drops trailing zeros."""
+    ax = abs(x)
+    if ax >= 1:
+        return compact(x)
+    if ax == 0:
+        return "0"
+    zeros = -int(math.floor(math.log10(ax))) - 1
+    digits = f"{ax * 10 ** (zeros + 3):.0f}"[:3]
+    if tick:
+        digits = digits.rstrip("0") or "0"
+    sub = "".join("₀₁₂₃₄₅₆₇₈₉"[int(d)] for d in str(zeros))
+    s = f"0.0{sub}{digits}" if zeros >= 3 else f"0.{'0' * zeros}{digits}"
+    return ("-" if x < 0 else "") + s
+
+
 def qty(x: float) -> str:
     """Quote amounts: 3.20, 0.0412, 1,204, 12.4K."""
     ax = abs(x)
@@ -444,6 +461,7 @@ class Card:
         self.usd_axis = self.upq is not None
         supply = sp.get("supply") or 0
         self.scale = supply * (self.upq or 1.0) if supply else None
+        self.supply = supply
         self.candles, self.iv, self.span = None, None, None
         if len(pts) >= 2 and self.scale:
             span = max(1800, min(6 * 3600, now - pts[0][0]))
@@ -654,6 +672,18 @@ class Card:
         return gq * (self.upq or 1.0)
 
     def _fmt_axis(self, v, tick=False):
+        """The chart's axis reads in price per token (the line is the price); the market cap is the
+        number above it. A token that burns has a market cap below price x the supply it launched
+        with, so the line and the axis stay the price and only the headline counts the supply."""
+        if self.supply:
+            return self._fmt_price(v / self.supply, tick)
+        return self._fmt_mc(v, tick)
+
+    def _fmt_price(self, x, tick=False):
+        s = price_short(x, tick)
+        return ("$" + s) if self.usd_axis else s
+
+    def _fmt_mc(self, v, tick=False):
         s = compact(v)
         if tick and "." in s:
             head, tail = s.split(".")
@@ -677,7 +707,10 @@ class Card:
                    pal["faint"], anchor="mm", tracking=1.5)
             return
         y = geo["y"]
-        ticks = nice_ticks(geo["lo"], geo["hi"], 5)
+        if self.supply:  # round prices on the axis, placed at their market-cap height
+            ticks = [p * self.supply for p in nice_ticks(geo["lo"] / self.supply, geo["hi"] / self.supply, 5)]
+        else:
+            ticks = nice_ticks(geo["lo"], geo["hi"], 5)
         last = [cc for cc in self.candles if cc][-1]
         last_y = y(self._val(last["c"]))
         grad = self._grad_value()
@@ -878,7 +911,9 @@ class Card:
             price_usd = sp["mc_usd"] / sp["supply"]
         elif self.pts and self.upq:
             price_usd = self.pts[-1][1] * self.upq
-        if price_usd:
+        if sp.get("ticker"):  # the price is the hero already
+            pass
+        elif price_usd:
             out.append(("PRICE", ("price", price_usd, "$")))
         elif sp.get("mc_quote") and sp.get("supply"):
             out.append(("PRICE", ("price", sp["mc_quote"] / sp["supply"], sp.get("quote_symbol") or "")))
@@ -888,6 +923,8 @@ class Card:
             dv = day["buy_volume_usd"] + day["sell_volume_usd"]
         if dv is not None:
             out.append(("VOL 24H", ("money", dv)))
+            if sp.get("ticker"):
+                out.append(("TRADES 24H", ("int", (day.get("buys") or 0) + (day.get("sells") or 0))))
         if self.candles is not None:
             win = [p for p in self.pts if p[0] >= self.now - self.span]
             lab = _span_label(self.span)
@@ -955,7 +992,9 @@ class Card:
         k = self.k
         self.items = []
         # --- pills: side + badges
-        pills = [("BUY" if self.side > 0 else "SELL", self.sc, True)]
+        # a /price card (spec["ticker"]): no trade, the price is the hero, its colour the day's direction
+        ticker = bool(sp.get("ticker"))
+        pills = [("PRICE" if ticker else "BUY" if self.side > 0 else "SELL", self.sc, True)]
         if sp.get("whale"):
             pills.append(("WHALE", pal["accent"] if self.side > 0 else self.sc, False))
         if sp.get("dev"):
@@ -963,11 +1002,11 @@ class Card:
         self.pill_sprites = []
         x = self.panel_box[0] + 24
         for i, (label, col, filled) in enumerate(pills):
-            spr = self._pill_sprite(label, col, filled, arrow=(i == 0))
+            spr = self._pill_sprite(label, col, filled, arrow=(i == 0 and not ticker))
             self.pill_sprites.append((spr, x))
             x += spr[0].width / k + 10
         # --- hero amount
-        usd, q = sp.get("usd"), sp.get("quote")
+        usd, q = (sp.get("price_usd"), None) if ticker else (sp.get("usd"), sp.get("quote"))
         qs = sp.get("quote_symbol") or ""
         self.hero = None
         L, R = self.panel_box[0] + 24, self.panel_box[2] - 24

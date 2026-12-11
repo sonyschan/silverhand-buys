@@ -178,6 +178,44 @@ def card_spec(db: Db, token, p: dict, side: int, usd_per_quote: float | None,
     }
 
 
+async def price_chart(db: Db, token, usd_per_quote: float | None, mode: int = CHART_ANIMATED
+                      ) -> tuple[bytes, str] | None:
+    """The /price card: the trade card without a trade. The price is the hero (its pill
+    PRICE, gold if the last 6 hours went up, red if down), the chart the same as a buy's."""
+    if mode == CHART_OFF:
+        return None
+    now = int(time.time())
+    points = db.trades_since(token.address, now - CHART_HOURS * 3600)
+    last = db.trades_since(token.address, now - 30 * 86400)[-1:] if not points else points[-1:]
+    if not last:
+        return None
+    price = last[0][1]
+    supply = token.total_supply / 10 ** token.decimals
+    p = {"token": token.address, "price": price, "quote_symbol": token.quote_symbol}
+    if usd_per_quote:
+        p["mc_usd"] = price * supply * usd_per_quote
+    else:
+        p["mc_quote"] = price * supply
+    first = points[0][1] if points else price
+    side = 1 if price >= first else -1
+    async with heavy.slot():
+        try:
+            from . import card
+            spec = card_spec(db, token, p, side, usd_per_quote)
+            spec.update(ticker=True, price_usd=price * usd_per_quote if usd_per_quote else None)
+            if mode == CHART_ANIMATED:
+                try:
+                    return await asyncio.to_thread(card.render_card, spec, fps=CARD_FPS), "animation"
+                except Exception:
+                    log.exception("animated price card for %s failed, sending a picture", token.symbol)
+            return await asyncio.to_thread(card.render_still, spec), "photo"
+        except Exception:
+            log.exception("price card for %s failed", token.symbol)
+            return None
+        finally:
+            heavy.release()
+
+
 async def make_chart(db: Db, p: dict, side: int, mode: int = CHART_ANIMATED,
                      lang: str = "en", whale_usd: float = 0) -> tuple[bytes, str] | None:
     """The card for a trade payload as (bytes, kind), or None (charts off, no Pillow,

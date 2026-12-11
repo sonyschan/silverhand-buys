@@ -186,11 +186,21 @@ def _draw(points, *, symbol: str, supply: float, usd_per_quote: float | None, qu
 
     # grid and the market-cap axis
     mono = _font("mono", 13 * S)
-    for k in range(5):
-        v = lo + (hi - lo) * (k + 0.5) / 5
+    # the axis reads in price per token (round prices placed at their height); the header says the market cap
+    from .card import nice_ticks, price_short
+    def axis(v: float, tick: bool = False) -> str:  # v is a market cap; / supply is the price
+        if not supply:
+            return fmt_value(v, usd, quote_symbol)
+        s_ = price_short(v / supply, tick)
+        return f"${s_}" if usd else f"{s_} {quote_symbol}"
+    ticks = ([p_ * supply for p_ in nice_ticks(lo / supply, hi / supply, 5)] if supply
+             else [lo + (hi - lo) * (k + 0.5) / 5 for k in range(5)])
+    for v in ticks:
         yy = price_bottom - (v - lo) / (hi - lo) * (price_bottom - top)
+        if yy < top or yy > price_bottom:
+            continue
         d.line([(left, yy), (right, yy)], fill=GRID, width=S)
-        d.text((right + 10 * S, yy - 8 * S), fmt_value(v, usd, quote_symbol), font=mono, fill=DIM)
+        d.text((right + 10 * S, yy - 8 * S), axis(v, True), font=mono, fill=DIM)
 
     slot = (right - left) / SLOTS
     body = max(2 * S, slot * 0.64)
@@ -224,7 +234,7 @@ def _draw(points, *, symbol: str, supply: float, usd_per_quote: float | None, qu
     ly = y(last.close)
     for xx in range(int(left), int(right), 10 * S):
         d.line([(xx, ly), (xx + 5 * S, ly)], fill=_mix(tag_col, BG, 0.7), width=S)
-    tag = fmt_value(last.close * scale, usd, quote_symbol)
+    tag = axis(last.close * scale)
     tag_w = d.textlength(tag, font=mono) + 12 * S
     d.rounded_rectangle([right + 4 * S, ly - 11 * S, right + 4 * S + tag_w, ly + 11 * S],
                         radius=4 * S, fill=tag_col)
