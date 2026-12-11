@@ -47,10 +47,11 @@ def _chunks(items: list, size: int):
 
 
 BLOCKS_PER_SECOND = 10    # Robinhood Chain: a block about every 0.1 s
-TRADES_KEPT = 26 * 3600   # seconds of trades kept for charts
+TRADES_KEPT = 8 * 86400   # seconds of trades kept for charts (/price draws 7 days)
 # marks a token's last day as loaded; a new name loads every token's day once more
 # (v2: with the wallets of v4 buys)
-BACKFILL_KEY = "backfill2:"
+BACKFILL_HOURS = 7 * 24  # what a restart loads for a token whose history is thin
+BACKFILL_KEY = "backfill7:"  # 7: a week of history (/price), loaded once after the change
 POOL_REFRESH = 3600       # seconds between looks for new pools of a dex token
 POOL_VENUES = ("v2", "v3", "v4")
 # Blocks left unread behind the head. The public RPC is several nodes behind a balancer, and
@@ -607,7 +608,7 @@ class Watcher:
             if not self.needs_backfill(t):
                 continue
             try:
-                await self.backfill(t)
+                await self.backfill(t, hours=BACKFILL_HOURS)
             except Exception as e:
                 log.warning("backfill of %s failed: %s", t.symbol, e)
 

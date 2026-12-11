@@ -237,7 +237,7 @@ def int_formatter(final):
 
 
 # ----------------------------------------------------------------------------- candles
-INTERVALS = [60, 120, 300, 600, 900, 1800, 3600, 7200, 14400]
+INTERVALS = [60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600]
 MAX_CANDLES = 40
 
 
@@ -295,6 +295,8 @@ def nice_ticks(lo, hi, n=4):
 
 
 def _span_label(sec):
+    if sec >= 86400 * 1.95:
+        return f"{round(sec / 86400)}D"
     if sec >= 3600 * 0.95:
         return f"{round(sec / 3600)}H"
     return f"{max(1, round(sec / 60))}M"
@@ -464,12 +466,23 @@ class Card:
         self.supply = supply
         self.candles, self.iv, self.span = None, None, None
         if len(pts) >= 2 and self.scale:
-            span = max(1800, min(6 * 3600, now - pts[0][0]))
+            span = max(1800, min(sp.get("span") or 6 * 3600, now - pts[0][0]))
             cs, iv = build_candles(pts, now, span)
             if sum(1 for c in cs if c) >= 2:
                 self.candles, self.iv, self.span = cs, iv, span
         self.pts = pts
         self.now = now
+
+    def _price_now(self):
+        """(price, quote symbol or "") now: dollars when known, else in the quote; None if unknown."""
+        sp = self.spec
+        if sp.get("mc_usd") and sp.get("supply"):
+            return sp["mc_usd"] / sp["supply"], ""
+        if self.pts and self.upq:
+            return self.pts[-1][1] * self.upq, ""
+        if sp.get("mc_quote") and sp.get("supply"):
+            return sp["mc_quote"] / sp["supply"], sp.get("quote_symbol") or ""
+        return None
 
     def _val(self, price):
         return price * self.scale
@@ -696,7 +709,7 @@ class Card:
         pal = self.pal
         x0, y0, x1, y1 = self.chart_box
         px0, py0, px1, py1 = self.plot
-        c.text(x0 + 24, y0 + 38, "MARKET CAP", "mono", 17, pal["dim"], tracking=1.6)
+        c.text(x0 + 24, y0 + 38, "PRICE", "mono", 17, pal["dim"], tracking=1.6)
         right = x1 - 24
         if self.candles is not None:
             lbl = f"{_iv_label(self.iv)} CANDLES · {_span_label(self.span)}"
@@ -731,7 +744,10 @@ class Card:
             if cc is None:
                 continue
             t = cc["t"]
-            if self.span >= 3 * 3600:
+            if self.span >= 2 * 86400:  # a week: one label a day, at midnight UTC
+                if t % 86400 != 0:
+                    continue
+            elif self.span >= 3 * 3600:
                 if t % 3600 != 0:
                     continue
             elif i % step:
@@ -740,7 +756,8 @@ class Card:
             if xx < px0 + 20 or xx > px1 - 40:
                 continue
             c.line([(xx, py0), (xx, py1)], fill=_mix(pal["line"], pal["card"], 0.45), width=1)
-            c.text(xx, py1 + 26, time.strftime("%H:%M", time.gmtime(t)), "mono", 17, pal["faint"], anchor="ms")
+            stamp = time.strftime("%b %d" if self.span >= 2 * 86400 else "%H:%M", time.gmtime(t))
+            c.text(xx, py1 + 26, stamp.upper(), "mono", 17, pal["faint"], anchor="ms")
         c.text(x1 - 12, py1 + 26, "UTC", "mono", 17, pal["faint"], anchor="rs")
         # graduation line: dashed, with a chip and the value on the axis
         if grad_y is not None:
@@ -906,17 +923,7 @@ class Card:
     def _tiles(self):
         sp = self.spec
         out = []
-        price_usd = None
-        if sp.get("mc_usd") and sp.get("supply"):
-            price_usd = sp["mc_usd"] / sp["supply"]
-        elif self.pts and self.upq:
-            price_usd = self.pts[-1][1] * self.upq
-        if sp.get("ticker"):  # the price is the hero already
-            pass
-        elif price_usd:
-            out.append(("PRICE", ("price", price_usd, "$")))
-        elif sp.get("mc_quote") and sp.get("supply"):
-            out.append(("PRICE", ("price", sp["mc_quote"] / sp["supply"], sp.get("quote_symbol") or "")))
+        # the price is the chart's headline (and a /price card's hero); no tile for it
         day = sp.get("day") or {}
         dv = None
         if day.get("buy_volume_usd") is not None and day.get("sell_volume_usd") is not None:
@@ -1041,14 +1048,17 @@ class Card:
         if sp.get("tokens") is not None:
             parts.append(f"{compact(sp['tokens'])} ${(sp.get('symbol') or '').lstrip('$')}")
         self.sub = parts
-        # --- MC
+        # --- the chart's headline: the price (the post's text says the market cap). A /price card has
+        # the price as its hero already, so its chart keeps only the change chip.
         self.mc = None
-        if sp.get("mc_usd") is not None:
-            self.mc = (sp["mc_usd"], compact_formatter(sp["mc_usd"]))
-        elif sp.get("mc_quote") is not None:
-            self.mc = (sp["mc_quote"], compact_formatter(sp["mc_quote"], prefix="", suffix=f" {qs}"))
+        price = self._price_now()
+        if price is not None and not ticker:
+            pre = "$" if self.usd_axis else ""
+            rich = [(pre, 0)] + _subscript_price(price[0]) + ([(" " + price[1], 0)] if price[1] else [])
+            self.mc = (price[0], None, rich)
         if self.mc:
-            self.mc_w = self.tmask("num", 50, self.mc[1](self.mc[0]))[3] / k
+            txt = "".join(x for x, _ in self.mc[2])
+            self.mc_w = self.tmask("num", 50, txt, rich=self.mc[2])[3] / k
         ch = sp.get("price_change")
         self.chip = None
         if ch is not None:
@@ -1298,11 +1308,11 @@ class Card:
         # MC hero of the chart card
         cx0, cy0, cx1, cy1 = self.chart_box
         if self.mc:
-            v, fmt = self.mc
-            e = ease_out_expo(_seg(t, 0.25, 1.35))
+            rich = self.mc[2]
             a = ease_out_cubic(_seg(t, 0.2, 0.5))
-            txt = fmt(v) if (final or e >= 0.9999) else fmt(v * e)
-            self.put_text(frame, cx0 + 24, cy0 + 90, txt, "num", 50, pal["text"], alpha=a, dy=(1 - a) * 8)
+            txt = "".join(x for x, _ in rich)
+            self.put_text(frame, cx0 + 24, cy0 + 90, txt, "num", 50, pal["text"], alpha=a, dy=(1 - a) * 8,
+                          rich=rich)
             if self.chip:
                 ca = ease_out_cubic(_seg(t, 1.2, 1.55))
                 if ca > 0:

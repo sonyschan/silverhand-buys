@@ -29,6 +29,7 @@ from .db import Chat, Db, OutboxRow
 from .i18n import t
 
 CHART_HOURS = 6
+PRICE_HOURS = 7 * 24  # /price: a week, where a trade's card shows the last hours
 # The trade card's frame rate. 30 by default: on the server (one core, a 30% CPU quota) a
 # 60 fps card takes ~30 s to draw, 30 fps ~13 s. CHART_FPS=60 where there is CPU to spare.
 CARD_FPS = int(os.environ.get("CHART_FPS", "30"))
@@ -151,11 +152,11 @@ def graduation_mc(token) -> float | None:
 
 
 def card_spec(db: Db, token, p: dict, side: int, usd_per_quote: float | None,
-              whale_usd: float = 0, now: float | None = None) -> dict:
+              whale_usd: float = 0, now: float | None = None, hours: float = CHART_HOURS) -> dict:
     """What the trade card shows, from the post's payload and the token's kept trades.
     Anything unknown is None and the card leaves it out."""
     now = int(time.time() if now is None else now)
-    points = db.trades_since(token.address, now - CHART_HOURS * 3600)
+    points = db.trades_since(token.address, int(now - hours * 3600))
     day = db.day_counts(token.address, now - 86400)
     usd = usd_per_quote
     first = points[0][1] if points else None
@@ -181,11 +182,11 @@ def card_spec(db: Db, token, p: dict, side: int, usd_per_quote: float | None,
 async def price_chart(db: Db, token, usd_per_quote: float | None, mode: int = CHART_ANIMATED
                       ) -> tuple[bytes, str] | None:
     """The /price card: the trade card without a trade. The price is the hero (its pill
-    PRICE, gold if the last 6 hours went up, red if down), the chart the same as a buy's."""
+    PRICE, gold if the week went up, red if down) over a week's chart (a trade's card shows 6 hours)."""
     if mode == CHART_OFF:
         return None
     now = int(time.time())
-    points = db.trades_since(token.address, now - CHART_HOURS * 3600)
+    points = db.trades_since(token.address, now - PRICE_HOURS * 3600)
     last = db.trades_since(token.address, now - 30 * 86400)[-1:] if not points else points[-1:]
     if not last:
         return None
@@ -201,8 +202,8 @@ async def price_chart(db: Db, token, usd_per_quote: float | None, mode: int = CH
     async with heavy.slot():
         try:
             from . import card
-            spec = card_spec(db, token, p, side, usd_per_quote)
-            spec.update(ticker=True, price_usd=price * usd_per_quote if usd_per_quote else None)
+            spec = card_spec(db, token, p, side, usd_per_quote, hours=PRICE_HOURS)
+            spec.update(ticker=True, span=PRICE_HOURS * 3600, price_usd=price * usd_per_quote if usd_per_quote else None)
             if mode == CHART_ANIMATED:
                 try:
                     return await asyncio.to_thread(card.render_card, spec, fps=CARD_FPS), "animation"

@@ -275,9 +275,11 @@ async def price_answer(app: App, chat: Chat, lang: str):
     sym = escape(token.quote_symbol)
     price = last[0][1]
     day = token_day(app.db.trades_since(token.address, int(now - 86400)), supply, now)
-    change = ""
-    if day is not None and day.change is not None:
-        change = f" · {'▲' if day.change >= 0 else '▼'} {abs(day.change) * 100:.1f}% 24h"
+    week = token_day(app.db.trades_since(token.address, int(now - 7 * 86400)), supply, now, window=7 * 86400)
+    change = ""  # over the week, like the card's chart
+    if week is not None and week.change is not None:
+        span = "7d" if week.hours >= 7 * 24 * 0.95 else f"{max(1, round(week.hours))}h"
+        change = f" · {'▲' if week.change >= 0 else '▼'} {abs(week.change) * 100:.1f}% {span}"
     pr = f"${render.fmt_price(price * rate)}" if rate else f"{render.fmt_price(price)} {sym}"
     mc = render.fmt_usd(price * supply * rate) if rate else f"{render.fmt_compact(price * supply)} {sym}"
     lines = [t(lang, "price_title", symbol=escape(token.symbol)), "",
